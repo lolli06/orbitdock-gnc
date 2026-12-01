@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="it" style="color-scheme: dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OrbitDock GNC — Autonomous RPOD Simulator</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- 3D LVLH Viewport -->
+      <main class="viewport-pane" aria-label="Simulazione 3D Rendezvous e Docking">
+        <div id="canvas-container" class="canvas-container"></div>
+        <div id="labels-layer" class="labels-layer" aria-hidden="true"></div>
+
+        <!-- Top Left Brand & Flight Status -->
+        <header class="hud-header">
+          <div class="brand-row">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <div>
+              <h1 class="brand-title">ORBITDOCK GNC</h1>
+              <p class="brand-sub">6-DOF RPOD · CW + J2/DRAG · LQR / MPC · KALMAN</p>
+            </div>
+          </div>
+          <div class="badge-row">
+            <span id="badge-phase" class="status-pill phase">CORRIDOR ENTRY</span>
+            <span id="badge-kos" class="status-pill ok">KOS 25m: CLEAR</span>
+            <span id="badge-cone" class="status-pill muted">CONE ±15°: ALIGNING</span>
+            <span id="badge-lidar" class="status-pill ok">LIDAR: NOMINAL</span>
+            <span id="badge-rcs" class="status-pill ok">RCS: 12/12 OK</span>
+          </div>
+        </header>
+
+        <!-- Top Right Camera Modes -->
+        <div class="hud-toolbar" role="toolbar" aria-label="Viste camera LVLH">
+          <div class="btn-group">
+            <button type="button" class="hud-btn active" data-cam="overview">Panoramica LVLH</button>
+            <button type="button" class="hud-btn" data-cam="corridor">Corridoio -V-bar</button>
+            <button type="button" class="hud-btn" data-cam="chaser">Chase-Cam</button>
+          </div>
+        </div>
+
+        <!-- Bottom Left Live State Vector Readout -->
+        <section class="telemetry-card" aria-label="Stato LVLH in tempo reale">
+          <div class="telemetry-header">
+            <span>STATO LVLH (RK4 · LEO 420 km)</span>
+            <span id="tel-time" class="mono cyan-text">T+ 0.0 s</span>
+          </div>
+          <div class="telemetry-grid">
+            <div class="tel-item">
+              <span class="tel-label">Distanza Porta</span>
+              <span id="tel-port-dist" class="tel-val mono">0.00 m</span>
+            </div>
+            <div class="tel-item">
+              <span class="tel-label">Vel. Relativa</span>
+              <span id="tel-speed" class="tel-val mono">0.00 m/s</span>
+            </div>
+            <div class="tel-item">
+              <span class="tel-label">Spinta RCS ‖u‖</span>
+              <span id="tel-thrust" class="tel-val mono">0.000 m/s²</span>
+            </div>
+            <div class="tel-item">
+              <span class="tel-label">Assetto 6-DOF Err</span>
+              <span id="tel-att-err" class="tel-val mono purple-text">0.0°</span>
+            </div>
+            <div class="tel-item">
+              <span class="tel-label">Kalman 3σ Pos</span>
+              <span id="tel-kf-sigma" class="tel-val mono gold-text">0.00 m</span>
+            </div>
+            <div class="tel-item">
+              <span class="tel-label">Plant Modello</span>
+              <span id="tel-plant" class="tel-val mono cyan-text">J2 + Drag</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bottom Playback Bar -->
+        <section class="playback-bar" aria-label="Controlli simulazione">
+          <button type="button" id="btn-play-pause" class="play-btn">❚❚ Pausa</button>
+          <button type="button" id="btn-reset" class="icon-btn" title="Riavvia manovra">↺</button>
+          <button type="button" id="btn-blackout" class="fault-btn" title="Simula 8 secondi di blackout del sensore LiDAR (Dead Reckoning Kalman)">
+            ⚡ Blackout (8s)
+          </button>
+          <button type="button" id="btn-thruster-fault" class="fault-btn" title="Simula guasto all'ugello di frenata -Y1 (riallocazione automatica su -Y2)">
+            🔧 Guasto -Y1
+          </button>
+
+          <div class="control-inline">
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-noise" checked />
+              <span>LiDAR + KF</span>
+            </label>
+            <label class="toggle-check">
+              <input type="checkbox" id="toggle-j2" checked />
+              <span>J2 + Drag (Non-Lin.)</span>
+            </label>
+          </div>
+
+          <div class="speed-wrap">
+            <label for="speed-slider" class="speed-label">
+              Velocità <strong id="speed-value" class="mono">4.0x</strong>
+            </label>
+            <input id="speed-slider" type="range" min="0.5" max="12" step="0.5" value="4.0" />
+          </div>
+        </section>
+      </main>
+
+      <!-- Right GNC Engineering Sidebar -->
+      <aside class="sidebar" aria-label="Pannello Ingegneristico GNC">
+        <div class="sidebar-top">
+          <div class="sidebar-top-row">
+            <div>
+              <div class="sidebar-kicker">FLIGHT SOFTWARE · GNC VERIFICATION</div>
+              <h2 class="sidebar-title">6-DOF LQR / MPC &amp; MEKF</h2>
+            </div>
+            <button type="button" id="btn-export-csv" class="csv-btn" title="Scarica log telemetria in formato CSV per MATLAB / Python">
+              ⬇ CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Scenario Selector -->
+        <section class="panel-section">
+          <h3 class="section-label">Scenario Operativo</h3>
+          <div class="preset-list">
+            <button type="button" class="preset-btn active" data-scenario="vbar-docking">
+              <span class="preset-name">V-Bar Final Approach (Refueling)</span>
+              <span class="preset-meta">[-14, -140, 16] m · Corridoio nominale -V-bar</span>
+            </button>
+            <button type="button" class="preset-btn" data-scenario="rbar-flyaround">
+              <span class="preset-name">R-Bar Fly-Around + KOS Avoidance</span>
+              <span class="preset-meta">[+32, +75, -18] m · Aggiramento Keep-Out Sphere</span>
+            </button>
+            <button type="button" class="preset-btn" data-scenario="noisy-servicing">
+              <span class="preset-name">High-Noise LiDAR Servicing</span>
+              <span class="preset-meta">[-34, -115, 42] m · Stress Test Filtro di Kalman</span>
+            </button>
+            <button type="button" class="preset-btn" data-scenario="tumbling-capture">
+              <span class="preset-name">Tumbling Target 6-DOF Capture</span>
+              <span class="preset-meta">Target in rotazione 4.5°/s · Quaternioni + RW</span>
+            </button>
+          </div>
+          <p id="scenario-desc" class="preset-desc"></p>
+        </section>
+
+        <!-- Controller Architecture Selector (LQR vs Constrained MPC) -->
+        <section class="panel-section">
+          <h3 class="section-label">Legge di Controllo &amp; Taratura</h3>
+          <div class="ctrl-tabs" role="radiogroup" aria-label="Architettura Controllore">
+            <button type="button" class="ctrl-btn active" data-ctrl="lqr">CARE-LQR</button>
+            <button type="button" class="ctrl-btn" data-ctrl="mpc">Constrained MPC (18s)</button>
+          </div>
+          <div class="lqr-tabs" role="radiogroup" aria-label="Profilo LQR">
+            <button type="button" class="lqr-btn" data-lqr="fuel-optimal">Fuel-Optimal</button>
+            <button type="button" class="lqr-btn active" data-lqr="balanced">Bilanciato</button>
+            <button type="button" class="lqr-btn" data-lqr="fast-capture">Fast Capture</button>
+          </div>
+        </section>
+
+        <!-- Key Flight Metrics -->
+        <section class="metrics-grid">
+          <div class="metric-card">
+            <span class="metric-label">ΔV Cumulativo RCS</span>
+            <span id="m-dv" class="metric-value mono">0.00 m/s</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Propellente RCS</span>
+            <span id="m-fuel" class="metric-value mono">0.00 kg</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Violazioni KOS</span>
+            <span id="m-kos-viol" class="metric-value mono emerald-text">0</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Errore Kalman Pos</span>
+            <span id="m-kf-err" class="metric-value mono cyan-text">0.00 m</span>
+          </div>
+        </section>
+
+        <!-- Live Engineering Telemetry Plots -->
+        <section class="panel-section">
+          <h3 class="section-label">Telemetria Live — Distanza &amp; Velocità</h3>
+          <div class="chart-box">
+            <canvas id="chart-range" class="telemetry-canvas"></canvas>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h3 class="section-label">Telemetria Live — Spinta LQR &amp; Filtro Kalman</h3>
+          <div class="chart-box">
+            <canvas id="chart-ctrl" class="telemetry-canvas"></canvas>
+          </div>
+        </section>
+
+        <!-- Monte Carlo Statistical Verification -->
+        <section class="panel-section mc-card" aria-label="Verifica Statistica Monte Carlo">
+          <div class="mc-header">
+            <h3 class="section-label">Verifica Monte Carlo (50 Run)</h3>
+            <button type="button" id="btn-monte-carlo" class="mc-run-btn">▶ Esegui 50 Run</button>
+          </div>
+          <p class="mc-sub">Perturba stato iniziale, massa ±8%, spinta ±7% e blackout LiDAR (40% run).</p>
+          <div id="mc-results" class="mc-results hidden">
+            <canvas id="chart-mc-bullseye" class="mc-bullseye"></canvas>
+            <div class="mc-stats">
+              <div class="mc-row"><span>Successo Attracco</span><strong id="mc-success" class="mono emerald-text">50/50 (100%)</strong></div>
+              <div class="mc-row"><span>Violazioni KOS</span><strong id="mc-kos" class="mono emerald-text">0</strong></div>
+              <div class="mc-row"><span>ΔV Medio / P95</span><strong id="mc-dv" class="mono">0.0 / 0.0 m/s</strong></div>
+              <div class="mc-row"><span>Errore Max Porta</span><strong id="mc-err" class="mono cyan-text">0.00 m</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Legend -->
+        <footer class="sidebar-legend">
+          <span><i class="dot dot-emerald"></i>Reale</span>
+          <span><i class="dot dot-cyan"></i>Kalman</span>
+          <span><i class="dot dot-magenta"></i>MPC 18s</span>
+          <span><i class="dot dot-gold"></i>LiDAR</span>
+          <span><i class="dot dot-purple"></i>Waypoint</span>
+        </footer>
+        <div class="copyright-bar">
+          © 2026 Lorenzo Cabiddu ·
+          <a href="https://github.com/lolli06" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+          <a href="https://www.linkedin.com/in/lorenzocabiddu" target="_blank" rel="noopener noreferrer">LinkedIn</a> ·
+          All Rights Reserved
+        </div>
+      </aside>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
